@@ -1109,14 +1109,14 @@ All tests live in `tests/TaskPilot.Tests.Integration/OAuth/McpOAuthTests.cs` and
 
 | # | Test Name | Steps | Expected |
 |---|-----------|-------|----------|
-| MCP-OAUTH-001 | `Discovery_OAuthAuthorizationServer_Returns200` | GET `/.well-known/oauth-authorization-server` (no auth) | 200, body contains `issuer`, `authorization_endpoint`, `token_endpoint` |
-| MCP-OAUTH-002 | `Discovery_ProtectedResourceMetadata_Returns200` | GET `/.well-known/oauth-protected-resource` (no auth) | 200, body contains `resource`, `authorization_servers`, `scopes_supported` |
+| MCP-OAUTH-001 | `GetOAuthProtectedResourceMetadata_Returns200WithRequiredFields` | GET root and `/mcp`-scoped protected-resource metadata anonymously | Both return 200, advertise the canonical `/mcp` URL and `mcp` scope, and match the issuer in OAuth and OpenID Connect discovery exactly |
+| MCP-OAUTH-002 | `GetOAuthAuthorizationServerMetadata_Returns200WithRequiredFields` | GET `/.well-known/oauth-authorization-server` anonymously | 200, with authorization, token, and DCR endpoints, S256-only PKCE, and the public token endpoint method `none` |
 
 ### §10.2 — RFC 7591 Dynamic Client Registration
 
 | # | Test Name | Steps | Expected |
 |---|-----------|-------|----------|
-| MCP-OAUTH-010 | `Dcr_ValidRequest_Returns201WithClientId` | POST `/connect/register` with `redirect_uris=["http://localhost/callback"]`, `grant_types=["authorization_code"]`, `scope="mcp"` | 201, body has `client_id`, `token_endpoint_auth_method=none` |
+| MCP-OAUTH-010 | `DcrRegister_ValidLocalhostRedirectUri_Returns201WithClientId` | POST `/connect/register` with a localhost redirect, authorization code grant, and scope set to `mcp`, null, or whitespace | 201 with a client ID, public auth method `none`, and normalized scope `mcp` |
 | MCP-OAUTH-011 | `Dcr_ForbiddenGrantType_Returns400` | POST `/connect/register` with `grant_types=["client_credentials"]` | 400 with `error=invalid_client_metadata` |
 | MCP-OAUTH-012 | `Dcr_ForbiddenScope_Returns400` | POST `/connect/register` with `scope="openid"` | 400 with `error=invalid_client_metadata` |
 | MCP-OAUTH-013 | `Dcr_DisallowedRedirectUri_Returns400` | POST `/connect/register` with `redirect_uris=["https://evil.example.com/cb"]` | 400 with `error=invalid_redirect_uri` |
@@ -1126,7 +1126,7 @@ All tests live in `tests/TaskPilot.Tests.Integration/OAuth/McpOAuthTests.cs` and
 
 | # | Test Name | Steps | Expected |
 |---|-----------|-------|----------|
-| MCP-OAUTH-020 | `McpEndpoint_NoAuth_Returns401` | POST `/mcp` with `Accept: application/json, text/event-stream`, no auth headers | 401 |
+| MCP-OAUTH-020 | `McpEndpoint_NoAuth_Returns401` | POST `/mcp` with `Accept: application/json, text/event-stream`, no auth headers | 401 with a Bearer challenge containing the canonical `resource_metadata` URL |
 | MCP-OAUTH-021 | `McpEndpoint_InvalidBearerToken_Returns401` | POST `/mcp` with `Authorization: Bearer invalid_token_value` | 401 |
 | MCP-OAUTH-022 | `McpEndpoint_MalformedAuthHeader_Returns401` | POST `/mcp` with `Authorization: NotBearer xxxxx` | 401 |
 
@@ -1163,6 +1163,7 @@ All tests live in `tests/TaskPilot.Tests.Integration/OAuth/McpOAuthTests.cs` and
 |---|-----------|-------|----------|
 | MCP-OAUTH-070 | `EndToEnd_PkceFlow_TokenUsableOnMcp` | Full PKCE: DCR → login → GET /connect/authorize → POST consent → exchange code → use Bearer | 200, `get_stats` returns JSON with `TotalActive` field |
 | MCP-OAUTH-071 | `EndToEnd_BearerToken_IssuedToCorrectUser_CreatedTaskBelongsToThatUser` | User A: PKCE → create task; User B: PKCE → list tasks | User B's list does not contain User A's task |
+| MCP-OAUTH-072 | `EndToEnd_OfflineAccessWithResource_RefreshesAndListsTasks` | Register with `mcp offline_access` and extra spaces; pass the advertised resource through PKCE authorization, code exchange, and refresh | Initial and refreshed access tokens carry the advertised audience; the refreshed token can call `list_tasks` |
 
 ### §10.9 — Both Auth Schemes Side-by-Side
 

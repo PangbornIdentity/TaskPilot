@@ -755,6 +755,12 @@ public async Task<IActionResult> CloneTask(
 
 All `/api/v1/health/*` responses include headers: `Cache-Control: no-store, no-cache, must-revalidate`, `Pragma: no-cache`, `Expires: 0`. Full design: see [§12 Health & Diagnostics](#12-health--diagnostics).
 
+#### MCP discovery and registration
+
+Both `GET /.well-known/oauth-protected-resource/mcp` and `GET /.well-known/oauth-protected-resource`
+return public metadata for `/mcp`. `POST /connect/register` accepts `mcp` with optional
+`offline_access` for refresh tokens. See [§4.10](#410-oauth-21--mcp-authorization-v1160) for the OAuth flow.
+
 ### 3.5 Response Envelope Types
 
 ```csharp
@@ -1023,9 +1029,9 @@ custom headers) while leaving all existing X-Api-Key callers byte-for-byte uncha
 
 | Endpoint | RFC | Notes |
 |----------|-----|-------|
-| `GET /.well-known/oauth-protected-resource` | RFC 9728 | Protected Resource Metadata; advertises AS issuer + mcp scope |
-| `GET /.well-known/oauth-authorization-server` | RFC 8414 | AS discovery; emitted automatically by OpenIddict. An inline `HandleConfigurationRequestContext` event handler injects `registration_endpoint` (= `<baseUrl>/connect/register`) into the metadata so ChatGPT can locate the DCR endpoint. `code_challenge_methods_supported` is `["S256"]` only (plain removed via `OpenIddictServerOptions.CodeChallengeMethods`). |
-| `POST /connect/register` | RFC 7591 | Dynamic Client Registration; handled by `DcrController`; restricts to authorization_code + PKCE public clients + mcp scope + allowed redirect URI hosts |
+| `GET /.well-known/oauth-protected-resource/mcp` and `GET /.well-known/oauth-protected-resource` | RFC 9728 | Both advertise the same canonical `/mcp` resource URL, exact AS issuer, and `mcp` scope. The `/mcp` Bearer challenge links to the root metadata route. |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 | OpenIddict discovery advertises `registration_endpoint`, public token exchange (`none`), and PKCE S256. |
+| `POST /connect/register` | RFC 7591 | Registers public authorization code + PKCE clients for allowed redirect URIs. The `mcp` scope is required and defaults to `mcp` when omitted or blank. `offline_access` enables refresh. |
 | `GET /connect/authorize` | OAuth 2.1 | Authorization endpoint passthrough to `Pages/Connect/Authorize.cshtml`; requires cookie auth (redirects to /auth/login if not signed in) |
 | `POST /connect/token` | OAuth 2.1 | Token endpoint passthrough to `Pages/Connect/Token.cshtml` |
 | `POST /connect/introspect` | RFC 7662 | Handled by OpenIddict internally |
@@ -1038,16 +1044,21 @@ affects Razor Pages; these are controller/endpoint-routed or OpenIddict-internal
 
 #### OAuth flow for ChatGPT
 
-1. ChatGPT reads `/.well-known/oauth-protected-resource` → finds AS at issuer URL
+1. ChatGPT reads the metadata URL from the `/mcp` Bearer challenge or the path-scoped discovery route and finds the AS issuer.
 2. ChatGPT reads `/.well-known/oauth-authorization-server` → gets authorize/token endpoints; `registration_endpoint` field points to `/connect/register`
 3. ChatGPT POSTs to `/connect/register` (DCR) → receives `client_id` (public, no secret)
 4. ChatGPT redirects browser to `/connect/authorize` (auth-code + PKCE S256 — only S256 is advertised)
 5. Unauthenticated user → redirect to `/auth/login` → cookie login → back to `/connect/authorize`
 6. Consent page shown (client name + mcp scope); user clicks Allow
 7. Auth code returned to ChatGPT callback URI
-8. ChatGPT POSTs auth code + code_verifier to `/connect/token` → receives access + refresh tokens
+8. ChatGPT exchanges the code and verifier at `/connect/token` and receives an access token. When the user grants `offline_access`, the response can also contain a refresh token.
 9. ChatGPT sends `Authorization: Bearer <token>` on every `/mcp` request
 10. Bearer scheme validates token in-process (OpenIddict); `sub` claim resolves UserId
+
+OpenIddict registers the canonical `/mcp` URL as a resource and grants dynamically registered clients
+permission to request it. When the authorization request includes that URL and `mcp`, the grant binds
+the access token to that audience. Requests without a resource indicator keep the existing `mcp`
+scope mapping, and validation accepts its previously issued tokens.
 
 **Consent persistence:** On first consent, a permanent `OpenIddictAuthorization` row is written. Subsequent
 connects skip the consent screen.
@@ -1061,8 +1072,8 @@ connects skip the consent screen.
 
 | Environment | Signing/Encryption keys |
 |---|---|
-| Development | `AddDevelopmentEncryptionCertificate()` + `AddDevelopmentSigningCertificate()` (ephemeral in-process) |
-| Production (iter 2) | Load from Key Vault: `OpenIddict:SigningCertificate`, `OpenIddict:EncryptionCertificate`; replace `AddEphemeralEncryptionKey()` / `AddEphemeralSigningKey()` in `AddTaskPilotOAuth` |
+| Development | `AddDevelopmentEncryptionCertificate()` and `AddDevelopmentSigningCertificate()` |
+| Production | `AddEphemeralEncryptionKey()` and `AddEphemeralSigningKey()`. Restarting App Service invalidates existing access and refresh tokens. Persistent certificates are planned for Key Vault. |
 
 #### Configuration keys
 

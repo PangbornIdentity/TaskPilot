@@ -15,6 +15,9 @@ public static class AuthConstants
     public const string UserIdClaimType = "sub";
 
     // ── OAuth 2.1 / MCP ─────────────────────────────────────────────────────
+    public const string McpPath = "/mcp";
+    public const string McpResourceMetadataPath = "/.well-known/oauth-protected-resource";
+
     /// <summary>Single scope granted to OAuth clients connecting via /mcp.</summary>
     public const string McpScope = "mcp";
 

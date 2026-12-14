@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using OpenIddict.Abstractions;
+using OpenIddict.Server;
 using TaskPilot.Constants;
 
 namespace TaskPilot.Controllers;
@@ -14,6 +16,7 @@ namespace TaskPilot.Controllers;
 [ApiController]
 public class DcrController(
     IOpenIddictApplicationManager applicationManager,
+    IOptions<OpenIddictServerOptions> serverOptions,
     ILogger<DcrController> logger) : ControllerBase
 {
     // ChatGPT connector callback host pattern and localhost for dev
@@ -47,14 +50,18 @@ public class DcrController(
             });
         }
 
-        // Only mcp scope
-        var scope = request.Scope ?? AuthConstants.McpScope;
-        if (!scope.Split(' ').All(s => s == AuthConstants.McpScope))
+        var scopes = (request.Scope ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.Ordinal).ToArray();
+        if (scopes.Length == 0)
+            scopes = [AuthConstants.McpScope];
+
+        if (!scopes.Contains(AuthConstants.McpScope) ||
+            scopes.Any(s => s is not AuthConstants.McpScope and not OpenIddictConstants.Scopes.OfflineAccess))
         {
             return BadRequest(new
             {
                 error = "invalid_client_metadata",
-                error_description = $"Only the '{AuthConstants.McpScope}' scope is permitted."
+                error_description = $"The '{AuthConstants.McpScope}' scope is required. 'offline_access' is optional."
             });
         }
 
@@ -105,6 +112,16 @@ public class DcrController(
         foreach (var uri in redirectUris)
             descriptor.RedirectUris.Add(new Uri(uri));
 
+        foreach (var resource in serverOptions.Value.Resources)
+            descriptor.Permissions.Add(OpenIddictConstants.Permissions.Prefixes.Resource + resource);
+
+        if (scopes.Contains(OpenIddictConstants.Scopes.OfflineAccess))
+        {
+            descriptor.Permissions.Add(OpenIddictConstants.Permissions.Prefixes.Scope + OpenIddictConstants.Scopes.OfflineAccess);
+            if (!grantTypes.Contains(OpenIddictConstants.GrantTypes.RefreshToken))
+                grantTypes.Add(OpenIddictConstants.GrantTypes.RefreshToken);
+        }
+
         await applicationManager.CreateAsync(descriptor, cancellationToken);
         logger.LogInformation("DCR registered new client '{ClientId}' ('{DisplayName}').", clientId, displayName);
 
@@ -116,8 +133,8 @@ public class DcrController(
             redirect_uris = redirectUris,
             grant_types = grantTypes,
             response_types = new[] { "code" },
-            scope = AuthConstants.McpScope,
-            token_endpoint_auth_method = "none"
+            scope = string.Join(' ', scopes),
+            token_endpoint_auth_method = OpenIddictConstants.ClientAuthenticationMethods.None
         });
     }
 

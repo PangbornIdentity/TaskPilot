@@ -7,6 +7,39 @@
 
 ---
 
+## 2026-12-13 — Repair MCP OAuth discovery and token renewal (v1.17.2)
+
+> Fix | Test | Docs | Config
+
+### Fix | Discover the server and authorize public clients
+
+The root and path-scoped protected-resource metadata routes advertise the same `/mcp` resource and
+the exact OpenIddict issuer. The MCP Bearer challenge links to the metadata, and authorization server
+discovery advertises public client token exchange with `none`. Dynamic registration normalizes scope
+spacing and accepts `mcp offline_access` for token renewal. Registered clients can pass the advertised
+MCP resource through authorization and token exchange to bind access tokens to that audience.
+
+### Test | Cover discovery and token renewal
+
+Integration tests check issuer equality across discovery documents, both metadata paths, and the
+Bearer challenge. The end-to-end test registers a public client with `offline_access`, completes
+PKCE sign-in, refreshes the token, and uses the refreshed token to call `list_tasks`.
+
+### Docs and Config | Prepare the 1.17.2 release
+
+The build and in-app changelog report 1.17.2. The API contract and test cases cover the updated OAuth
+behavior. The architecture records the effect of App Service restarts on the current signing keys.
+
+### Files affected
+
+- `src/Constants/AuthConstants.cs`, `src/Controllers/DcrController.cs`, `src/Controllers/OAuthMetadataController.cs`
+- `src/Extensions/ServiceCollectionExtensions.cs`, `src/Pages/Connect/Authorize.cshtml.cs`, `src/Program.cs`
+- `src/TaskPilot.csproj`, `src/app-changelog.json`
+- `tests/TaskPilot.Tests.Integration/OAuth/McpOAuthTests.cs`
+- `ARCHITECTURE.md`, `REQUIREMENTS.md`, `README.md`, `TEST-CASES.md`, `CHANGELOG.md`
+
+---
+
 ## 2026-10-11 — Move the complete button into the row actions group (v1.17.1)
 
 > Design | Fix | Test | Docs
