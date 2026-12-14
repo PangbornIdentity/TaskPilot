@@ -398,13 +398,13 @@ enforces cookie auth for the consent UI).
 
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
-| GET | `/.well-known/oauth-protected-resource` | Anonymous | RFC 9728 Protected Resource Metadata. Advertises this app as the resource server with AS issuer and `mcp` scope. |
-| GET | `/.well-known/oauth-authorization-server` | Anonymous | RFC 8414 AS Discovery. Emitted by OpenIddict. Contains `authorization_endpoint`, `token_endpoint`, `registration_endpoint`, `scopes_supported`, `code_challenge_methods_supported` (S256), etc. |
-| POST | `/connect/register` | Anonymous | RFC 7591 Dynamic Client Registration. Public clients only, `authorization_code` grant, `mcp` scope, redirect URI must match allowed host list. Returns `client_id` (no secret). |
+| GET | `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-protected-resource` | Anonymous | RFC 9728 metadata with the exact AS issuer, canonical `/mcp` resource URL, and `mcp` scope. The `/mcp` Bearer challenge points to the root metadata URL. |
+| GET | `/.well-known/oauth-authorization-server` | Anonymous | RFC 8414 discovery advertises the authorization, token, and registration endpoints, PKCE S256, and the public client token authentication method `none`. |
+| POST | `/connect/register` | Anonymous | RFC 7591 registration for public authorization code clients with PKCE, allowed redirect URIs, and scope `mcp` with optional `offline_access`. Returns a public `client_id`. |
 | GET | `/connect/authorize` | Cookie (redirect to login if unauthenticated) | OAuth 2.1 authorization endpoint. Shows consent page on first connect; auto-approves on subsequent connects using stored authorization. |
-| POST | `/connect/token` | None (code + code_verifier) | Token endpoint. Exchanges auth code for access + refresh tokens. |
+| POST | `/connect/token` | Public client ID and code plus verifier, or refresh token | Exchanges an authorization code for an access token and issues a refresh token when the user grants `offline_access`. Accepts the canonical MCP resource URL. |
 
-**Scope:** Single scope `mcp`, resource indicator `https://taskpilot.azurewebsites.net/mcp` (or derived from `OAuth:BaseUrl` config). Access tokens carry `aud = resource indicator`, `scope = mcp`.
+**Scope and resource** — `mcp` grants tool access. The production resource indicator is `https://taskpilot.azurewebsites.net/mcp`, derived from `OAuth:BaseUrl`. When requested, the access token audience matches that indicator. `offline_access` allows the OAuth client to renew its token.
 
 **Kill-switch:** Set `OAuth:Enabled = false` to disable the AS and Bearer scheme entirely. `/mcp` continues on X-Api-Key.
 

@@ -130,7 +130,12 @@ public class AuthorizeModel(
 
         var scopes = request.GetScopes();
         identity.SetScopes(scopes);
-        identity.SetResources(await scopeManager.ListResourcesAsync(scopes).ToListAsync());
+        // OpenIddict validates explicit resource indicators against the registered client's permissions.
+        var resources = request.GetResources();
+        if (request.HasScope(AuthConstants.McpScope) && !resources.IsEmpty)
+            identity.SetResources(resources);
+        else
+            identity.SetResources(await scopeManager.ListResourcesAsync(scopes).ToListAsync());
 
         return new ClaimsPrincipal(identity);
     }

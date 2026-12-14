@@ -187,7 +187,7 @@ try
     // /mcp: accepts X-Api-Key (ApiKey scheme) OR OAuth Bearer (BearerScheme).
     // The McpApiKey policy lists both schemes — per-request the ForwardDefaultSelector
     // in AddTaskPilotAuthentication picks the right one automatically.
-    app.MapMcp("/mcp").RequireAuthorization("McpApiKey");
+    app.MapMcp(AuthConstants.McpPath).RequireAuthorization("McpApiKey");
 
     await app.RunAsync();
 }

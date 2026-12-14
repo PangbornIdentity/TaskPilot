@@ -182,6 +182,12 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
     // Full PKCE authorization_code flow helper
     // ═══════════════════════════════════════════════════════════════════════════
 
+    private async Task<(string AccessToken, string UserId)> ObtainBearerTokenAsync()
+    {
+        var (token, userId, _) = await ObtainTokenResponseAsync();
+        return (token.GetProperty("access_token").GetString()!, userId);
+    }
+
     /// <summary>
     /// Performs the complete authorization_code + PKCE S256 flow programmatically:
     ///  1. DCR at POST /connect/register (localhost redirect).
@@ -190,15 +196,15 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
     ///  4. POST /connect/authorize with consent=granted → OpenIddict redirects to redirect_uri?code=...
     ///  5. Exchange the code at POST /connect/token → access_token.
     ///
-    /// Returns (accessToken, userId) for the newly registered user.
+    /// Returns the token response and the identifiers for the newly registered user and client.
     /// </summary>
-    private async Task<(string AccessToken, string UserId)> ObtainBearerTokenAsync(
-        string? email = null,
-        string? password = null)
+    private async Task<(JsonElement Token, string UserId, string ClientId)> ObtainTokenResponseAsync(
+        string registrationScope = "mcp",
+        string? resource = null)
     {
         const string RedirectUri = "http://localhost/callback";
-        email ??= $"oauth_{Guid.NewGuid():N}@example.com";
-        password ??= "OAuthTest1!";
+        var email = $"oauth_{Guid.NewGuid():N}@example.com";
+        const string Password = "OAuthTest1!";
 
         // ── Step 1: DCR ──────────────────────────────────────────────────────
         var anon = _factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -212,11 +218,12 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
             redirect_uris = new[] { RedirectUri },
             grant_types = new[] { "authorization_code" },
             client_name = $"test-client-{Guid.NewGuid():N}",
-            scope = "mcp"
+            scope = registrationScope
         });
         dcrResp.EnsureSuccessStatusCode();
         var dcrBody = await dcrResp.Content.ReadFromJsonAsync<JsonElement>();
         var clientId = dcrBody.GetProperty("client_id").GetString()!;
+        var scope = dcrBody.GetProperty("scope").GetString()!;
 
         // ── Step 2: Register user (sets auth cookie on cookieClient) ─────────
         var cookieClient = _factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -228,7 +235,7 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
         var regResp = await cookieClient.PostAsJsonAsync("/api/v1/account/register", new
         {
             Email = email,
-            Password = password
+            Password
         });
         regResp.EnsureSuccessStatusCode();
         var regBody = await regResp.Content.ReadFromJsonAsync<JsonElement>();
@@ -243,11 +250,14 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
             $"?client_id={Uri.EscapeDataString(clientId)}" +
             "&response_type=code" +
             $"&redirect_uri={Uri.EscapeDataString(RedirectUri)}" +
-            $"&scope={Uri.EscapeDataString("mcp")}" +
+            $"&scope={Uri.EscapeDataString(scope)}" +
             $"&state={Uri.EscapeDataString(state)}" +
             $"&nonce={Uri.EscapeDataString(nonce)}" +
             $"&code_challenge={Uri.EscapeDataString(challenge)}" +
             "&code_challenge_method=S256";
+
+        if (resource is not null)
+            authorizeUrl += $"&resource={Uri.EscapeDataString(resource)}";
 
         // GET first — OpenIddict validates and hands off to the Razor Page.
         // This seals the OpenIddict request into an encrypted cookie on the response.
@@ -262,7 +272,8 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
                       ?? throw new InvalidOperationException("Redirect missing Location header");
             var q = HttpUtility.ParseQueryString(loc.Query);
             var existingCode = q["code"] ?? throw new InvalidOperationException($"No code in: {loc}");
-            return await ExchangeCodeAsync(cookieClient, clientId, existingCode, RedirectUri, verifier, userId);
+            var token = await ExchangeCodeAsync(cookieClient, clientId, existingCode, RedirectUri, verifier, resource);
+            return (token, userId, clientId);
         }
 
         if (getAuthResp.StatusCode != HttpStatusCode.OK)
@@ -300,7 +311,8 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
         var code = query["code"]
                    ?? throw new InvalidOperationException($"No 'code' in redirect URI: {location}");
 
-        return await ExchangeCodeAsync(cookieClient, clientId, code, RedirectUri, verifier, userId);
+        var tokenResponse = await ExchangeCodeAsync(cookieClient, clientId, code, RedirectUri, verifier, resource);
+        return (tokenResponse, userId, clientId);
     }
 
     /// <summary>
@@ -328,23 +340,27 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
         return fields;
     }
 
-    private static async Task<(string AccessToken, string UserId)> ExchangeCodeAsync(
+    private static async Task<JsonElement> ExchangeCodeAsync(
         HttpClient client,
         string clientId,
         string code,
         string redirectUri,
         string verifier,
-        string userId)
+        string? resource)
     {
+        var form = new Dictionary<string, string>
+        {
+            ["grant_type"] = "authorization_code",
+            ["code"] = code,
+            ["redirect_uri"] = redirectUri,
+            ["client_id"] = clientId,
+            ["code_verifier"] = verifier
+        };
+        if (resource is not null)
+            form["resource"] = resource;
+
         var tokenResp = await client.PostAsync("/connect/token",
-            new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["grant_type"] = "authorization_code",
-                ["code"] = code,
-                ["redirect_uri"] = redirectUri,
-                ["client_id"] = clientId,
-                ["code_verifier"] = verifier
-            }));
+            new FormUrlEncodedContent(form));
 
         if (!tokenResp.IsSuccessStatusCode)
         {
@@ -353,11 +369,7 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
                 $"POST /connect/token failed with {tokenResp.StatusCode}: {errorBody}");
         }
 
-        var tokenBody = await tokenResp.Content.ReadFromJsonAsync<JsonElement>();
-        var accessToken = tokenBody.GetProperty("access_token").GetString()
-                          ?? throw new InvalidOperationException("No access_token in token response.");
-
-        return (accessToken, userId);
+        return await tokenResp.Content.ReadFromJsonAsync<JsonElement>();
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -365,9 +377,11 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
     // ═══════════════════════════════════════════════════════════════════════════
 
     // MCP-OAUTH-001
-    [Fact]
+    [Theory]
+    [InlineData("/.well-known/oauth-protected-resource")]
+    [InlineData("/.well-known/oauth-protected-resource/mcp")]
     [Trait("Category", "Integration")]
-    public async Task GetOAuthProtectedResourceMetadata_Returns200WithRequiredFields()
+    public async Task GetOAuthProtectedResourceMetadata_Returns200WithRequiredFields(string metadataPath)
     {
         var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
         {
@@ -375,17 +389,16 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
             HandleCookies = false
         });
 
-        var resp = await client.GetAsync("/.well-known/oauth-protected-resource");
+        var resp = await client.GetAsync(metadataPath);
 
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         var body = await resp.Content.ReadFromJsonAsync<JsonElement>();
 
         Assert.True(body.TryGetProperty("resource", out var resource), "Missing 'resource' field");
-        Assert.Equal("http://localhost/mcp", resource.GetString());
-
         Assert.True(body.TryGetProperty("authorization_servers", out var servers),
             "Missing 'authorization_servers' field");
         var advertisedIssuer = Assert.Single(servers.EnumerateArray()).GetString();
+        Assert.Equal(new Uri(new Uri(advertisedIssuer!), "/mcp").AbsoluteUri, resource.GetString());
         foreach (var path in new[] { "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration" })
         {
             var discovery = await client.GetFromJsonAsync<JsonElement>(path);
@@ -422,6 +435,9 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
         Assert.True(body.TryGetProperty("token_endpoint", out var tokenEp),
             "Missing 'token_endpoint'");
         Assert.Contains("/connect/token", tokenEp.GetString());
+
+        var tokenAuthMethods = body.GetProperty("token_endpoint_auth_methods_supported");
+        Assert.Contains(tokenAuthMethods.EnumerateArray(), method => method.GetString() == "none");
 
         // PKCE must be S256-ONLY — 'plain' must NOT be advertised.
         Assert.True(body.TryGetProperty("code_challenge_methods_supported", out var methods),
@@ -464,9 +480,12 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
     // ═══════════════════════════════════════════════════════════════════════════
 
     // MCP-OAUTH-010
-    [Fact]
+    [Theory]
+    [InlineData("mcp")]
+    [InlineData(null)]
+    [InlineData("   ")]
     [Trait("Category", "Integration")]
-    public async Task DcrRegister_ValidLocalhostRedirectUri_Returns201WithClientId()
+    public async Task DcrRegister_ValidLocalhostRedirectUri_Returns201WithClientId(string? requestedScope)
     {
         var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
         {
@@ -479,7 +498,7 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
             redirect_uris = new[] { "http://localhost:3000/callback" },
             grant_types = new[] { "authorization_code" },
             client_name = "Test Client",
-            scope = "mcp"
+            scope = requestedScope
         });
 
         Assert.Equal(HttpStatusCode.Created, resp.StatusCode);
@@ -621,6 +640,13 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
         var resp = await RawMcpPostAsync(McpToolsListJson(), authorizationHeader: null);
 
         Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
+        var challenge = Assert.Single(resp.Headers.WwwAuthenticate);
+        Assert.Equal("Bearer", challenge.Scheme);
+        var client = _factory.CreateClient();
+        var discovery = await client.GetFromJsonAsync<JsonElement>("/.well-known/oauth-authorization-server");
+        var issuer = new Uri(discovery.GetProperty("issuer").GetString()!);
+        var metadataUrl = new Uri(issuer, "/.well-known/oauth-protected-resource").AbsoluteUri;
+        Assert.Contains($"resource_metadata=\"{metadataUrl}\"", challenge.Parameter);
     }
 
     // MCP-OAUTH-021 — 401 for garbage Bearer must carry WWW-Authenticate: Bearer header
@@ -875,6 +901,44 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
         var statsJson = JsonDocument.Parse(textContent);
         Assert.True(statsJson.RootElement.TryGetProperty("TotalActive", out _),
             $"Expected TotalActive in stats JSON. Got: {textContent}");
+    }
+
+    // MCP-OAUTH-072
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task EndToEnd_OfflineAccessWithResource_RefreshesAndListsTasks()
+    {
+        using var client = _factory.CreateClient();
+        var metadata = await client.GetFromJsonAsync<JsonElement>("/.well-known/oauth-protected-resource/mcp");
+        var resource = metadata.GetProperty("resource").GetString()!;
+        var (token, _, clientId) = await ObtainTokenResponseAsync(
+            registrationScope: "  mcp   offline_access  ",
+            resource: resource);
+        var refreshToken = token.GetProperty("refresh_token").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(refreshToken));
+        var originalAccessToken = new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(
+            token.GetProperty("access_token").GetString()!);
+        Assert.Equal(resource, Assert.Single(originalAccessToken.Audiences));
+
+        using var refreshed = await client.PostAsync("/connect/token", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "refresh_token",
+            ["client_id"] = clientId,
+            ["refresh_token"] = refreshToken!,
+            ["resource"] = resource
+        }));
+        Assert.Equal(HttpStatusCode.OK, refreshed.StatusCode);
+        var newTokens = await refreshed.Content.ReadFromJsonAsync<JsonElement>();
+        var accessToken = newTokens.GetProperty("access_token").GetString()!;
+        var refreshedAccessToken = new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(accessToken);
+        Assert.Equal(resource, Assert.Single(refreshedAccessToken.Audiences));
+
+        var session = await CreateBearerMcpSessionAsync(accessToken);
+        using var tasks = await session.ListTasksAsync();
+        Assert.Equal(HttpStatusCode.OK, tasks.StatusCode);
+        var result = await tasks.Content.ReadAsStringAsync();
+        Assert.Contains("\"result\":", result);
+        Assert.DoesNotContain("\"isError\":true", result);
     }
 
     // MCP-OAUTH-071 — token is scoped to the correct user; other users cannot see the task

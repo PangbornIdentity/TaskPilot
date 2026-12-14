@@ -19,17 +19,16 @@ public class OAuthMetadataController(
     IConfiguration configuration,
     IOptions<OpenIddictServerOptions> serverOptions) : ControllerBase
 {
-    [HttpGet("/.well-known/oauth-protected-resource")]
+    [HttpGet(AuthConstants.McpResourceMetadataPath)]
+    [HttpGet(AuthConstants.McpResourceMetadataPath + AuthConstants.McpPath)]
     public IActionResult GetProtectedResourceMetadata()
     {
-        var baseUrl = GetBaseUrl();
-        var resource = $"{baseUrl.TrimEnd('/')}/mcp";
-        var issuer = serverOptions.Value.Issuer?.AbsoluteUri ?? new Uri(baseUrl).AbsoluteUri;
+        var issuer = serverOptions.Value.Issuer ?? new Uri(GetBaseUrl());
 
         var metadata = new
         {
-            resource,
-            authorization_servers = new[] { issuer },
+            resource = new Uri(issuer, AuthConstants.McpPath).AbsoluteUri,
+            authorization_servers = new[] { issuer.AbsoluteUri },
             scopes_supported = new[] { AuthConstants.McpScope },
             bearer_methods_supported = new[] { "header" }
         };

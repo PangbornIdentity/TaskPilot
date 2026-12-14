@@ -75,7 +75,7 @@ dotnet test tests/TaskPilot.Tests.Integration
 dotnet test --logger "console;verbosity=normal"
 ```
 
-**Test coverage:** 396+ tests (242 unit + 154 integration + a Playwright E2E suite, including inline complete-from-list coverage, that runs against `localhost:5125`). Smoke tests under `Smoke/DeploymentSmokeTests.cs` require a running server and are skipped by default.
+**Test coverage** — 291 unit tests, 211 in-process integration tests, six deployment smoke tests, and a Playwright E2E suite. Deployment smoke tests require a running app at `SMOKE_BASE_URL` (default `http://localhost:5125`). Use `--filter "Category!=Smoke"` for an in-process integration run.
 
 ---
 
@@ -332,9 +332,12 @@ Or for local dev at `http://localhost:5125/mcp`, replace the URL accordingly.
 
 | Endpoint | Purpose |
 |----------|---------|
-| `GET /.well-known/oauth-protected-resource` | RFC 9728 — advertises AS + mcp scope |
-| `GET /.well-known/oauth-authorization-server` | RFC 8414 — AS discovery (authorize, token, registration endpoints) |
-| `POST /connect/register` | RFC 7591 — Dynamic Client Registration (public clients, mcp scope only) |
+| `GET /.well-known/oauth-protected-resource/mcp` | RFC 9728 protected resource metadata for `/mcp`, also available at `/.well-known/oauth-protected-resource` |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 authorization server discovery, including public token exchange (`none`) |
+| `POST /connect/register` | RFC 7591 dynamic registration of public PKCE clients with `mcp` and optional `offline_access` |
+
+OAuth clients can send the advertised resource URL during authorization and token exchange. A 401
+Bearer challenge on `/mcp` includes the metadata URL under `resource_metadata`.
 
 ---
 

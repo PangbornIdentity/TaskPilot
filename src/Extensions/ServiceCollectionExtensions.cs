@@ -1,8 +1,10 @@
 ﻿using FluentValidation;
+using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 using OpenIddict.Abstractions;
 using OpenIddict.Server;
+using OpenIddict.Validation;
 using OpenIddict.Validation.AspNetCore;
 using Serilog;
 using TaskPilot.Extensions;
@@ -119,8 +121,10 @@ public static class ServiceCollectionExtensions
             return services;
         }
 
-        // Build the absolute DCR endpoint URI once; injected into each discovery response.
-        var registrationEndpoint = $"{baseUrl!.TrimEnd('/')}/connect/register";
+        var issuer = new Uri(baseUrl!);
+        var registrationEndpoint = new Uri(issuer, "/connect/register").AbsoluteUri;
+        var resource = new Uri(issuer, AuthConstants.McpPath).AbsoluteUri;
+        var resourceMetadata = new Uri(issuer, AuthConstants.McpResourceMetadataPath).AbsoluteUri;
 
         services.AddOpenIddict()
 
@@ -150,24 +154,20 @@ public static class ServiceCollectionExtensions
                 options.Configure(serverOptions =>
                     serverOptions.CodeChallengeMethods.Remove(OpenIddictConstants.CodeChallengeMethods.Plain));
 
-                // Advertise registration_endpoint in the AS discovery document (RFC 8414 §2)
-                // so ChatGPT's connector can self-register via RFC 7591 Dynamic Client
-                // Registration (POST /connect/register). OpenIddict 7.x has no built-in
-                // DCR endpoint builder, so we inject the URI via an inline event handler.
-                // SetOrder(100_000) ensures it runs after all built-in discovery handlers.
+                // Describe the public PKCE clients registered by TaskPilot's DCR endpoint.
                 options.AddEventHandler<OpenIddictServerEvents.HandleConfigurationRequestContext>(builder =>
                     builder
                         .UseInlineHandler(context =>
                         {
-                            // Advertise the DCR endpoint (RFC 8414 §2 / RFC 7591 §3.3).
                             context.Metadata["registration_endpoint"] = registrationEndpoint;
+                            context.TokenEndpointAuthenticationMethods.Add(OpenIddictConstants.ClientAuthenticationMethods.None);
 
                             return ValueTask.CompletedTask;
                         })
                         .SetOrder(100_000));
 
                 // Scopes + resource
-                options.RegisterScopes(AuthConstants.McpScope);
+                options.RegisterScopes(AuthConstants.McpScope).RegisterResources(resource);
 
                 // Signing and encryption key management
                 if (env.IsDevelopment())
@@ -193,7 +193,7 @@ public static class ServiceCollectionExtensions
                 options.DisableAccessTokenEncryption();
 
                 // Issuer is config-driven (dev: http://localhost:5125; prod: Azure URL)
-                options.SetIssuer(new Uri(baseUrl!));
+                options.SetIssuer(issuer);
 
                 // Use ASP.NET Core host integration (emit endpoints, challenge/forbid).
                 // In Development, disable transport-security requirement so the AS responds
@@ -224,8 +224,17 @@ public static class ServiceCollectionExtensions
                 // In-process validation — no remote introspection call.
                 options.UseLocalServer();
 
-                // Require mcp scope on every /mcp request that uses Bearer.
-                options.AddAudiences(AuthConstants.McpResourceIndicator);
+                options.AddAudiences(AuthConstants.McpResourceIndicator, resource);
+
+                options.AddEventHandler<OpenIddictValidationEvents.ProcessChallengeContext>(builder =>
+                    builder.UseInlineHandler(context =>
+                    {
+                        if (context.Transaction.GetHttpRequest()?.Path.StartsWithSegments(AuthConstants.McpPath) == true)
+                            context.Response.SetParameter("resource_metadata", resourceMetadata);
+
+                        return ValueTask.CompletedTask;
+                    }).SetOrder(OpenIddictValidationAspNetCoreHandlers
+                        .AttachWwwAuthenticateHeader<OpenIddictValidationEvents.ProcessChallengeContext>.Descriptor.Order - 1));
 
                 options.UseAspNetCore();
             });
