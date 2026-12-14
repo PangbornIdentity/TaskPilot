@@ -191,8 +191,8 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
     /// <summary>
     /// Performs the complete authorization_code + PKCE S256 flow programmatically:
     ///  1. DCR at POST /connect/register (localhost redirect).
-    ///  2. Register a new user and obtain a cookie session.
-    ///  3. GET /connect/authorize with PKCE params (OpenIddict validates and renders consent page).
+    ///  2. Register a new user without sharing its session with the OAuth browser.
+    ///  3. GET /connect/authorize signed out, sign in on the login page, then return to OAuth consent.
     ///  4. POST /connect/authorize with consent=granted → OpenIddict redirects to redirect_uri?code=...
     ///  5. Exchange the code at POST /connect/token → access_token.
     ///
@@ -225,14 +225,14 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
         var clientId = dcrBody.GetProperty("client_id").GetString()!;
         var scope = dcrBody.GetProperty("scope").GetString()!;
 
-        // ── Step 2: Register user (sets auth cookie on cookieClient) ─────────
+        // Register the test user separately so the OAuth browser starts signed out.
         var cookieClient = _factory.CreateClient(new WebApplicationFactoryClientOptions
         {
             AllowAutoRedirect = false,
             HandleCookies = true
         });
 
-        var regResp = await cookieClient.PostAsJsonAsync("/api/v1/account/register", new
+        var regResp = await anon.PostAsJsonAsync("/api/v1/account/register", new
         {
             Email = email,
             Password
@@ -259,9 +259,24 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
         if (resource is not null)
             authorizeUrl += $"&resource={Uri.EscapeDataString(resource)}";
 
-        // GET first — OpenIddict validates and hands off to the Razor Page.
+        using var signedOut = await cookieClient.GetAsync(authorizeUrl);
+        Assert.Equal(HttpStatusCode.Found, signedOut.StatusCode);
+        var loginUri = Assert.IsType<Uri>(signedOut.Headers.Location);
+        Assert.Equal("/auth/login", loginUri.AbsolutePath);
+        Assert.Equal(authorizeUrl, HttpUtility.ParseQueryString(loginUri.Query)["ReturnUrl"]);
+
+        var loginHtml = await cookieClient.GetStringAsync(loginUri.PathAndQuery);
+        var loginFields = ParseFirstFormHiddenFields(loginHtml);
+        Assert.Contains("__RequestVerificationToken", loginFields.Keys);
+        loginFields["Email"] = email;
+        loginFields["Password"] = Password;
+        using var signIn = await cookieClient.PostAsync(loginUri.PathAndQuery, new FormUrlEncodedContent(loginFields));
+        Assert.Equal(HttpStatusCode.Found, signIn.StatusCode);
+        Assert.Equal(authorizeUrl, signIn.Headers.Location?.OriginalString);
+
+        // The browser returns to consent after the cookie login.
         // This seals the OpenIddict request into an encrypted cookie on the response.
-        var getAuthResp = await cookieClient.GetAsync(authorizeUrl);
+        var getAuthResp = await cookieClient.GetAsync(signIn.Headers.Location);
         var getBody = await getAuthResp.Content.ReadAsStringAsync();
 
         // Expected: 200 (consent page rendered) or 302 (already consented — auto-approved)

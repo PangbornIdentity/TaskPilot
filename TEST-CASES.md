@@ -1161,7 +1161,7 @@ All tests live in `tests/TaskPilot.Tests.Integration/OAuth/McpOAuthTests.cs` and
 
 | # | Test Name | Steps | Expected |
 |---|-----------|-------|----------|
-| MCP-OAUTH-070 | `EndToEnd_PkceFlow_TokenUsableOnMcp` | Full PKCE: DCR → login → GET /connect/authorize → POST consent → exchange code → use Bearer | 200, `get_stats` returns JSON with `TotalActive` field |
+| MCP-OAUTH-070 | `EndToEnd_PkceFlow_TokenUsableOnMcp` | Register the client and open `/connect/authorize` in a signed-out browser. Follow the login redirect, submit the sign-in form, grant consent, exchange the code, and call MCP. | 302 to `/auth/login` preserves the OAuth request. After sign-in and consent, `get_stats` returns 200 with `TotalActive`. |
 | MCP-OAUTH-071 | `EndToEnd_BearerToken_IssuedToCorrectUser_CreatedTaskBelongsToThatUser` | User A: PKCE → create task; User B: PKCE → list tasks | User B's list does not contain User A's task |
 | MCP-OAUTH-072 | `EndToEnd_OfflineAccessWithResource_RefreshesAndListsTasks` | Register with `mcp offline_access` and extra spaces; pass the advertised resource through PKCE authorization, code exchange, and refresh | Initial and refreshed access tokens carry the advertised audience; the refreshed token can call `list_tasks` |
 

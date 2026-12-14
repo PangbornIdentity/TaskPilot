@@ -81,10 +81,7 @@ try
         options.Conventions.AllowAnonymousToPage("/Auth/Register");
         options.Conventions.AllowAnonymousToPage("/Error");
         options.Conventions.AllowAnonymousToPage("/Health/Index");
-        // OAuth consent page: requires cookie auth (handled by [Authorize(AuthenticationSchemes=CookieScheme)] on the model)
-        // but must NOT be blocked by the global AuthorizeFolder. The page model's own [Authorize]
-        // attribute takes over and redirects to /auth/login when the user is not signed in.
-        options.Conventions.AllowAnonymousToPage("/Connect/Authorize");
+        // The consent page requires an Identity cookie. Token exchange uses OpenIddict client validation.
         options.Conventions.AllowAnonymousToPage("/Connect/Token");
     });
 

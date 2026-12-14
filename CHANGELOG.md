@@ -7,6 +7,26 @@
 
 ---
 
+## 2026-12-13 — Route signed-out MCP users through TaskPilot sign-in (v1.17.3)
+
+> Fix | Test | Docs | Config
+
+### Fix | Sign in before consent
+
+The OAuth consent page requires an Identity cookie. Removing its anonymous override lets ASP.NET Core redirect signed-out users to the login page while preserving the OAuth request in the local return URL.
+
+### Test | Exercise sign-in from a fresh browser session
+
+The PKCE test flow now starts without an Identity cookie, submits the real login form, resumes consent, and verifies token exchange and MCP access.
+
+### Files affected
+
+- `src/Program.cs`, `src/TaskPilot.csproj`, `src/app-changelog.json`
+- `tests/TaskPilot.Tests.Integration/OAuth/McpOAuthTests.cs`
+- `ARCHITECTURE.md`, `REQUIREMENTS.md`, `TEST-CASES.md`, `CHANGELOG.md`
+
+---
+
 ## 2026-12-13 — Repair MCP OAuth discovery and token renewal (v1.17.2)
 
 > Fix | Test | Docs | Config
