@@ -381,11 +381,16 @@ public class McpOAuthTests : IClassFixture<OAuthWebAppFactory>
         var body = await resp.Content.ReadFromJsonAsync<JsonElement>();
 
         Assert.True(body.TryGetProperty("resource", out var resource), "Missing 'resource' field");
-        Assert.Contains("/mcp", resource.GetString());
+        Assert.Equal("http://localhost/mcp", resource.GetString());
 
         Assert.True(body.TryGetProperty("authorization_servers", out var servers),
             "Missing 'authorization_servers' field");
-        Assert.True(servers.GetArrayLength() > 0, "authorization_servers must be non-empty");
+        var advertisedIssuer = Assert.Single(servers.EnumerateArray()).GetString();
+        foreach (var path in new[] { "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration" })
+        {
+            var discovery = await client.GetFromJsonAsync<JsonElement>(path);
+            Assert.Equal(discovery.GetProperty("issuer").GetString(), advertisedIssuer);
+        }
 
         Assert.True(body.TryGetProperty("scopes_supported", out var scopes),
             "Missing 'scopes_supported' field");

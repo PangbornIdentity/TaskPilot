@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using OpenIddict.Server;
 using TaskPilot.Constants;
 
 namespace TaskPilot.Controllers;
@@ -13,14 +15,16 @@ namespace TaskPilot.Controllers;
 /// </summary>
 [AllowAnonymous]
 [ApiController]
-public class OAuthMetadataController(IConfiguration configuration) : ControllerBase
+public class OAuthMetadataController(
+    IConfiguration configuration,
+    IOptions<OpenIddictServerOptions> serverOptions) : ControllerBase
 {
     [HttpGet("/.well-known/oauth-protected-resource")]
     public IActionResult GetProtectedResourceMetadata()
     {
         var baseUrl = GetBaseUrl();
         var resource = $"{baseUrl.TrimEnd('/')}/mcp";
-        var issuer = baseUrl.TrimEnd('/');
+        var issuer = serverOptions.Value.Issuer?.AbsoluteUri ?? new Uri(baseUrl).AbsoluteUri;
 
         var metadata = new
         {
