@@ -393,15 +393,15 @@ Read-only in iteration 1. No create/update/delete endpoints.
 ### 5.3b OAuth 2.1 / MCP Authorization Endpoints (v1.16.0)
 
 These endpoints sit **outside** `/api/v1/` and are served by OpenIddict + the custom controllers below.
-All are anonymous (no cookie or API key required on the well-known/discovery/DCR endpoints; `/connect/authorize`
-enforces cookie auth for the consent UI).
+Discovery and client registration are public. The consent page requires an Identity cookie.
+OpenIddict validates the client and its grant at the token endpoint.
 
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | GET | `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-protected-resource` | Anonymous | RFC 9728 metadata with the exact AS issuer, canonical `/mcp` resource URL, and `mcp` scope. The `/mcp` Bearer challenge points to the root metadata URL. |
 | GET | `/.well-known/oauth-authorization-server` | Anonymous | RFC 8414 discovery advertises the authorization, token, and registration endpoints, PKCE S256, and the public client token authentication method `none`. |
 | POST | `/connect/register` | Anonymous | RFC 7591 registration for public authorization code clients with PKCE, allowed redirect URIs, and scope `mcp` with optional `offline_access`. Returns a public `client_id`. |
-| GET | `/connect/authorize` | Cookie (redirect to login if unauthenticated) | OAuth 2.1 authorization endpoint. Shows consent page on first connect; auto-approves on subsequent connects using stored authorization. |
+| GET | `/connect/authorize` | Identity cookie | Signed-out browsers receive a 302 to `/auth/login` with the OAuth request preserved as the local return URL. After sign-in the page shows consent or reuses an existing grant. |
 | POST | `/connect/token` | Public client ID and code plus verifier, or refresh token | Exchanges an authorization code for an access token and issues a refresh token when the user grants `offline_access`. Accepts the canonical MCP resource URL. |
 
 **Scope and resource** — `mcp` grants tool access. The production resource indicator is `https://taskpilot.azurewebsites.net/mcp`, derived from `OAuth:BaseUrl`. When requested, the access token audience matches that indicator. `offline_access` allows the OAuth client to renew its token.

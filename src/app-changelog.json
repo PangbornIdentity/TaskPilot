@@ -1,6 +1,15 @@
 {
   "versions": [
     {
+      "version": "1.17.3",
+      "releaseDate": "2026-12-13",
+      "versionType": "patch",
+      "summary": "Sign in to TaskPilot during ChatGPT connection setup.",
+      "changes": [
+        { "type": "Fix", "description": "When you connect from a browser where you are signed out, TaskPilot takes you to sign in and then returns you to approve access." }
+      ]
+    },
+    {
       "version": "1.17.2",
       "releaseDate": "2026-12-13",
       "versionType": "patch",

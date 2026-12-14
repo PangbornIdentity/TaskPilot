@@ -1025,7 +1025,7 @@ TaskPilot ships an in-process OAuth 2.1 Authorization Server (OpenIddict) alongs
 and cookie schemes. This makes `/mcp` connectable from ChatGPT's custom MCP connector (which cannot send
 custom headers) while leaving all existing X-Api-Key callers byte-for-byte unchanged.
 
-#### Endpoint surface (all anonymous — outside /api/v1/; endpoint-routed, not Razor Pages)
+#### OAuth endpoints outside `/api/v1/`
 
 | Endpoint | RFC | Notes |
 |----------|-----|-------|
@@ -1038,9 +1038,10 @@ custom headers) while leaving all existing X-Api-Key callers byte-for-byte uncha
 | `POST /connect/revocation` | RFC 7009 | Handled by OpenIddict internally |
 | `GET /connect/logout` (EndSession) | OIDC | Handled by OpenIddict internally |
 
-These endpoints are registered via `app.MapControllers()` + `app.MapRazorPages()` + OpenIddict's own
-middleware and are NOT blocked by `options.Conventions.AuthorizeFolder("/")` (Razor Pages convention only
-affects Razor Pages; these are controller/endpoint-routed or OpenIddict-internal).
+Controllers and OpenIddict publish the discovery endpoints. The consent Razor Page uses Identity
+cookie authorization, which challenges signed-out browsers with a redirect to `/auth/login` and
+includes the complete local OAuth request as the return URL. The token Razor Page allows requests
+without an Identity cookie so OpenIddict can handle the OAuth client and validate its token exchange.
 
 #### OAuth flow for ChatGPT
 
